@@ -1,0 +1,5 @@
+node_modules/
+sf8-out/
+out/
+*.log
+.DS_Store
