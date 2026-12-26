@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SF-8 — procedural 2D game asset forge</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #14161c; color: #e8eaf0; margin: 0; padding: 20px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { opacity: .7; margin-bottom: 16px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-bottom: 16px; }
+  label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; opacity: .9; }
+  input, select, button { font: inherit; padding: 7px 10px; border-radius: 8px; border: 1px solid #333a4a; background: #1d212c; color: inherit; }
+  button { cursor: pointer; background: #2f6fdb; border-color: #2f6fdb; color: #fff; }
+  button.secondary { background: #1d212c; color: inherit; }
+  .row { display: flex; flex-wrap: wrap; gap: 18px; }
+  .card { background: #1a1e28; border: 1px solid #2a3040; border-radius: 12px; padding: 14px; }
+  .card h2 { font-size: 14px; margin: 0 0 10px; opacity: .85; }
+  canvas { image-rendering: pixelated; display: block; }
+  pre { font-size: 12px; line-height: 1.25; margin: 0; }
+  #status { opacity: .75; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>SF-8</h1>
+<div class="sub">Procedural 2D game asset forge — same seed, same character, tileset, map and playable game. No uploads, no API key.</div>
+<div class="controls">
+  <label>Seed <input id="seed" value="hero" size="14"></label>
+  <label>Archetype <select id="archetype"></select></label>
+  <label>Biome <select id="biome"></select></label>
+  <label>Palette <select id="palette"><option value="">auto</option></select></label>
+  <button id="forge">Forge</button>
+  <button id="random" class="secondary">Random seed</button>
+  <button id="play" class="secondary">Play generated game</button>
+  <button id="download" class="secondary">Download game HTML</button>
+</div>
+<div id="status"></div>
+<div class="row">
+  <div class="card"><h2>Character (idle / walk / attack)</h2><canvas id="sheet" width="576" height="64"></canvas>
+    <h2 style="margin-top:14px">Animated preview</h2><canvas id="anim" width="128" height="128"></canvas></div>
+  <div class="card"><h2>Map</h2><canvas id="map" width="384" height="288"></canvas><pre id="ascii"></pre></div>
+</div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let world = null, tick = 0;
+function params() {
+  const p = new URLSearchParams({ seed: $("seed").value || "hero", archetype: $("archetype").value, biome: $("biome").value });
+  if ($("palette").value) p.set("palette", $("palette").value);
+  return p.toString();
+}
+function drawRows(ctx, rows, colors, ox, oy, scale) {
+  rows.forEach((row, y) => {
+    for (let x = 0; x < row.length; x++) {
+      const col = colors[row[x]];
+      if (!col || row[x] === ".") continue;
+      ctx.fillStyle = col;
+      ctx.fillRect(ox + x * scale, oy + y * scale, scale, scale);
+    }
+  });
+}
+async function forge() {
+  $("status").textContent = "Forging…";
+  const res = await fetch("/api/forge?" + params());
+  world = await res.json();
+  if (world.error) { $("status").textContent = "Error: " + world.error; return; }
+  const c = world.character;
+  $("status").textContent = `${c.archetype} (${c.palette}) · ${world.map.biome} map ${world.map.width}x${world.map.height} · exit reachable: ${world.map.reachable}`;
+  const sheet = $("sheet").getContext("2d");
+  sheet.clearRect(0, 0, 576, 64);
+  const order = [...c.frames.idle, ...c.frames.walk, ...c.frames.attack];
+  order.forEach((rows, i) => drawRows(sheet, rows, c.colors, i * 64, 0, 4));
+  const mapCtx = $("map").getContext("2d");
+  const ts = 16;
+  world.map.cells.forEach((row, y) => row.forEach((t, x) => {
+    const tile = world.tileset.tiles[t];
+    drawRows(mapCtx, tile.rows, tile.colors, x * ts, y * ts, 1);
+  }));
+  mapCtx.fillStyle = "#ffd166";
+  mapCtx.fillRect(world.map.exit.x * ts + 5, world.map.exit.y * ts + 3, 7, 7);
+  mapCtx.fillStyle = "#fff";
+  mapCtx.fillRect(world.map.spawn.x * ts + 5, world.map.spawn.y * ts + 5, 6, 6);
+  $("ascii").textContent = world.ascii;
+}
+function animate() {
+  tick++;
+  if (world) {
+    const ctx = $("anim").getContext("2d");
+    ctx.clearRect(0, 0, 128, 128);
+    const frames = tick % 120 < 60 ? world.character.frames.walk : world.character.frames.attack;
+    const rows = frames[Math.floor(tick / 10) % frames.length];
+    drawRows(ctx, rows, world.character.colors, 0, 0, 8);
+  }
+  requestAnimationFrame(animate);
+}
+async function init() {
+  const opts = await (await fetch("/api/options")).json();
+  for (const a of opts.archetypes) $("archetype").add(new Option(a, a));
+  for (const b of opts.biomes) $("biome").add(new Option(b, b));
+  for (const p of opts.palettes) $("palette").add(new Option(p, p));
+  $("forge").onclick = forge;
+  $("random").onclick = () => { $("seed").value = Math.random().toString(36).slice(2, 9); forge(); };
+  $("play").onclick = () => window.open("/api/game.html?" + params(), "_blank");
+  $("download").onclick = () => {
+    const a = document.createElement("a");
+    a.href = "/api/game.html?" + params();
+    a.download = "sf8-game.html";
+    a.click();
+  };
+  await forge();
+  animate();
+}
+init();
+</script>
+</body>
+</html>
