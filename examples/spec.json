@@ -1,0 +1,9 @@
+{
+  "seed": "aria",
+  "archetype": "mage",
+  "biome": "dungeon",
+  "palette": "violet",
+  "width": 24,
+  "height": 18,
+  "note": "Run: node bin/sf8.js demo --seed aria --archetype mage --biome dungeon --palette violet --out out"
+}
